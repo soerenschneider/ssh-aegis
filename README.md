@@ -29,6 +29,39 @@ SSH-Aegis continuously monitors the VPN interface:
    - Ensures remote access remains available.
    - Auto-switches without manual intervention.
 
+## 📦 Installation
+Download a binary for your architecture from the [releases](https://github.com/soerenschneider/ssh-aegis/releases).
+
+### Verifying a release
+Every release ships `checksum.sha256`, signed keyless with [cosign](https://github.com/sigstore/cosign) by the
+release workflow:
+
+```shell
+cosign verify-blob checksum.sha256 \
+  --bundle checksum.sha256.sigstore.json \
+  --certificate-identity "https://github.com/soerenschneider/ssh-aegis/.github/workflows/release-please.yml@refs/heads/main" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
+sha256sum -c checksum.sha256 --ignore-missing
+```
+
+A [signify](https://man.openbsd.org/signify) signature (`checksum.sha256.sig`) is added to the release afterwards,
+once a local rebuild has confirmed the published binaries are byte-identical:
+
+```shell
+# signify, if the release has a checksum.sha256.sig
+signify -V -p github.pub -m checksum.sha256
+```
+
+Release container images are signed the same way and have an SBOM and build provenance attached:
+
+```shell
+cosign verify ghcr.io/soerenschneider/ssh-aegis:<version> \
+  --certificate-identity "https://github.com/soerenschneider/ssh-aegis/.github/workflows/release-please.yml@refs/heads/main" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
+```
+
+The builds are reproducible: checking out the release tag and running `make release` yields the same checksums.
+
 ## 📄 Configuration
 Create a JSON configuration file (e.g., `config.json`):
 
