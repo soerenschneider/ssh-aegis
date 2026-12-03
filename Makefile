@@ -48,6 +48,9 @@ fmt-check:
 lint:
 	golangci-lint run
 
+vulncheck:
+	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
 tidy:
 	go mod tidy
 
@@ -106,4 +109,4 @@ pre-commit-init:
 pre-commit-update:
 	pre-commit autoupdate
 
-.PHONY: build compile docker-build tests check vet fmt fmt-check lint tidy clean release checksums sign signed-release check-tree check-tag cross-build build-linux version-info pre-commit-init pre-commit-update
+.PHONY: build compile docker-build tests check vet fmt fmt-check lint vulncheck tidy clean release checksums sign signed-release check-tree check-tag cross-build build-linux version-info pre-commit-init pre-commit-update
