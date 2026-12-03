@@ -15,6 +15,7 @@ import (
 
 const (
 	defaultConfigFile = "/etc/ssh-aegis.json"
+	checkInterval     = 1 * time.Minute
 )
 
 var (
@@ -65,7 +66,7 @@ func main() {
 		log.Fatal("unit for ssh does not exist: ", err)
 	}
 
-	sshConfigWrapper := &SshConfigWrapper{config.SshdConfigFile}
+	sshConfigWrapper := &SshConfigWrapper{sshConfigFile: config.SshdConfigFile}
 	ssh, err := NewSshAegis(sshConfigWrapper, statusSource, serviceProvider, config)
 	if err != nil {
 		log.Fatal("could not build app: ", err)
@@ -76,44 +77,40 @@ func main() {
 		log.Fatal("could not build metrics writer: ", err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		sigc := make(chan os.Signal, 1)
-		signal.Notify(sigc,
-			syscall.SIGHUP,
-			syscall.SIGINT,
-			syscall.SIGTERM,
-			syscall.SIGQUIT)
-
-		<-sigc
-		slog.Info("Received signal")
-		cancel()
-	}()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
+	defer stop()
 
 	run(ctx, ssh, metricsWriter)
 }
 
 func run(ctx context.Context, ssh *SshAegis, metricsWriter *MetricsWriter) {
-	ssh.Check()
-	t := time.NewTicker(1 * time.Minute)
+	t := time.NewTicker(checkInterval)
+	defer t.Stop()
 
-	silenceMetricsWriterWarnLogs := false
+	metricsErrorLogged := false
+	tick := func() {
+		ssh.Check()
+		if metricsWriter == nil {
+			return
+		}
+		if err := metricsWriter.Dump(); err != nil {
+			// only log the first of consecutive errors to not spam the logs
+			if !metricsErrorLogged {
+				slog.Warn("can not write metrics data", "err", err)
+				metricsErrorLogged = true
+			}
+		} else {
+			metricsErrorLogged = false
+		}
+	}
 
+	tick()
 	for {
 		select {
 		case <-t.C:
-			ssh.Check()
-			if metricsWriter != nil {
-				if err := metricsWriter.Dump(); err != nil && !silenceMetricsWriterWarnLogs {
-					silenceMetricsWriterWarnLogs = true
-					slog.Warn("can not write metrics data", "err", err)
-				} else {
-					silenceMetricsWriterWarnLogs = false
-				}
-			}
+			tick()
 		case <-ctx.Done():
-			t.Stop()
-			slog.Info("Bye")
+			slog.Info("Received signal, bye")
 			return
 		}
 	}
