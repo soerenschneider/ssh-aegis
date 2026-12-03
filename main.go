@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -24,9 +26,11 @@ var (
 	flagDebug        bool
 	flagPrintVersion bool
 
+	// set via ldflags
 	BuildVersion string
 	CommitHash   string
-	GoVersion    string
+
+	GoVersion = strings.TrimPrefix(runtime.Version(), "go")
 )
 
 func parseFlags() {
