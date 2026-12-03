@@ -74,6 +74,20 @@ Usage of ssh-aegis:
 # ssh-aegis -config config.json
 ```
 
+## 🛡️ Safety Mechanisms
+Since a broken sshd config can lock you out of a machine, ssh-aegis is careful when changing it:
+
+- **Strict config parsing:** Unknown keys in the JSON config are rejected, so a typo does not silently fall back to a default.
+- **Pre-flight checks:** On startup, ssh-aegis verifies that `wg` and `sshd` are installed, the SSH unit exists and the current sshd config passes `sshd -t`.
+- **Validation before writing:** Every new config is written to a temporary file and checked with `sshd -t` before it replaces the live config.
+- **Atomic writes:** The config is replaced via rename, so a crash never leaves a partially written file. File mode, ownership and symlinks are preserved.
+- **Rollback:** If sshd does not come up after a restart (e.g. because the VPN address is not assigned yet), the previous config is restored and sshd is restarted again. The change is retried on the next check.
+- **Continuous reconciliation:** The config is checked every minute, not only on status changes. Failed changes and restarts are retried and manual edits of the `ListenAddress` lines are corrected.
+- **Fail-safe status detection:** If `wg` can not be executed or times out, the status is `unknown` rather than `down`, so a broken tool does not expose SSH publicly.
+
+> [!NOTE]
+> Only `ListenAddress` directives in the main sshd config file are managed. Directives in files pulled in via `Include` (e.g. `/etc/ssh/sshd_config.d/`) are not touched. If sshd is socket-activated (`ssh.socket`, default on recent Ubuntu releases), listen addresses are controlled by the socket unit instead of `ListenAddress`.
+
 ## 📊 Metrics & Monitoring
 SSH-Aegis exposes metrics on via Prometheus NodeExporter.
 
@@ -86,6 +100,8 @@ SSH-Aegis exposes metrics on via Prometheus NodeExporter.
 | **`ssh_aegis_restart_ssh_errors`**                   | `counter` | Number of errors encountered while restarting the SSH service.         |
 | **`ssh_aegis_config_read_errors`**                   | `counter` | Number of errors encountered while reading the configuration file.     |
 | **`ssh_aegis_config_write_errors`**                  | `counter` | Number of errors encountered while writing to the configuration file.  |
+| **`ssh_aegis_config_validation_errors`**             | `counter` | Number of generated sshd configs rejected by `sshd -t`.                |
+| **`ssh_aegis_rollbacks`**                            | `counter` | Number of times the config was rolled back after sshd failed to restart. |
 
 
 
@@ -100,6 +116,7 @@ After=network.target
 [Service]
 ExecStart=/usr/local/bin/ssh-aegis
 Restart=always
+RestartSec=10
 
 [Install]
 WantedBy=multi-user.target
