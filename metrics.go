@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"log"
 	"os"
 	"text/template"
 	"time"
@@ -29,6 +28,12 @@ ssh_aegis_config_read_errors {{ .ConfigReadErrors }}
 # HELP ssh_aegis_config_write_errors Number of errors encountered while writing the config.
 # TYPE ssh_aegis_config_write_errors counter
 ssh_aegis_config_write_errors {{ .ConfigWriteErrors }}
+# HELP ssh_aegis_config_validation_errors Number of generated sshd configs rejected by sshd -t.
+# TYPE ssh_aegis_config_validation_errors counter
+ssh_aegis_config_validation_errors {{ .ConfigValidationErrors }}
+# HELP ssh_aegis_rollbacks Number of times the sshd config was rolled back after a failed restart.
+# TYPE ssh_aegis_rollbacks counter
+ssh_aegis_rollbacks {{ .Rollbacks }}
 `
 
 var metrics = Metrics{
@@ -41,13 +46,15 @@ var metrics = Metrics{
 }
 
 type Metrics struct {
-	Version           map[string]string
-	Now               int64
-	Status            TunnelStatus
-	LastStatusChange  int64
-	RestartSshErrors  int
-	ConfigReadErrors  int
-	ConfigWriteErrors int
+	Version                map[string]string
+	Now                    int64
+	Status                 TunnelStatus
+	LastStatusChange       int64
+	RestartSshErrors       int
+	ConfigReadErrors       int
+	ConfigWriteErrors      int
+	ConfigValidationErrors int
+	Rollbacks              int
 }
 
 type MetricsWriter struct {
@@ -67,18 +74,28 @@ func NewMetricsWriter(metricsFile string) (*MetricsWriter, error) {
 	}, nil
 }
 
-func (m *MetricsWriter) Dump() error {
+func (m *MetricsWriter) Dump() (err error) {
 	metrics.Now = time.Now().Unix()
 
 	tmpFile := fmt.Sprintf("%s.tmp", m.metricsFile)
-	file, err := os.Create(tmpFile)
+	//nolint G304
+	file, err := os.OpenFile(tmpFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
-		log.Fatalf("Error creating file: %v", err)
+		return fmt.Errorf("could not create file: %w", err)
 	}
-	defer file.Close()
+	defer func() {
+		if err != nil {
+			_ = file.Close()
+			_ = os.Remove(tmpFile)
+		}
+	}()
 
-	if err := m.tmpl.Execute(file, metrics); err != nil {
+	if err = m.tmpl.Execute(file, metrics); err != nil {
 		return fmt.Errorf("could not execute template: %w", err)
+	}
+
+	if err = file.Close(); err != nil {
+		return fmt.Errorf("could not close file: %w", err)
 	}
 
 	return os.Rename(tmpFile, m.metricsFile)

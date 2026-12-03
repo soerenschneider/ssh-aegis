@@ -7,14 +7,18 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"syscall"
 	"time"
 )
 
 const (
 	defaultConfigFile = "/etc/ssh-aegis.json"
+	checkInterval     = 1 * time.Minute
 )
 
 var (
@@ -22,9 +26,11 @@ var (
 	flagDebug        bool
 	flagPrintVersion bool
 
+	// set via ldflags
 	BuildVersion string
 	CommitHash   string
-	GoVersion    string
+
+	GoVersion = strings.TrimPrefix(runtime.Version(), "go")
 )
 
 func parseFlags() {
@@ -57,15 +63,30 @@ func main() {
 	}
 	config.printConfig()
 
+	if _, err := exec.LookPath("wg"); err != nil {
+		log.Fatal("could not find 'wg' binary, is wireguard-tools installed? ", err)
+	}
+
+	sshdBinary, err := findSshd()
+	if err != nil {
+		log.Fatal("could not find sshd binary, needed to validate config changes: ", err)
+	}
+
 	var statusSource TunnelStatusSource = &WgStatus{interfaceName: config.WireguardInterface}
-	var serviceProvider ServiceReloader = &Systemd{}
+	var serviceProvider ServiceReloader = &Systemd{unitName: config.SshServiceName}
 
 	slog.Info("Checking if ssh service unit exists", "name", config.SshServiceName)
 	if err := serviceProvider.UnitExists(); err != nil {
 		log.Fatal("unit for ssh does not exist: ", err)
 	}
 
-	sshConfigWrapper := &SshConfigWrapper{config.SshdConfigFile}
+	validator := NewSshdValidator(sshdBinary)
+	slog.Info("Validating current sshd config", "sshd", sshdBinary, "file", config.SshdConfigFile)
+	if err := validator(config.SshdConfigFile); err != nil {
+		log.Fatal("current sshd config is invalid, refusing to manage it: ", err)
+	}
+
+	sshConfigWrapper := &SshConfigWrapper{sshConfigFile: config.SshdConfigFile, validate: validator}
 	ssh, err := NewSshAegis(sshConfigWrapper, statusSource, serviceProvider, config)
 	if err != nil {
 		log.Fatal("could not build app: ", err)
@@ -76,44 +97,40 @@ func main() {
 		log.Fatal("could not build metrics writer: ", err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		sigc := make(chan os.Signal, 1)
-		signal.Notify(sigc,
-			syscall.SIGHUP,
-			syscall.SIGINT,
-			syscall.SIGTERM,
-			syscall.SIGQUIT)
-
-		<-sigc
-		slog.Info("Received signal")
-		cancel()
-	}()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
+	defer stop()
 
 	run(ctx, ssh, metricsWriter)
 }
 
 func run(ctx context.Context, ssh *SshAegis, metricsWriter *MetricsWriter) {
-	ssh.Check()
-	t := time.NewTicker(1 * time.Minute)
+	t := time.NewTicker(checkInterval)
+	defer t.Stop()
 
-	silenceMetricsWriterWarnLogs := false
+	metricsErrorLogged := false
+	tick := func() {
+		ssh.Check()
+		if metricsWriter == nil {
+			return
+		}
+		if err := metricsWriter.Dump(); err != nil {
+			// only log the first of consecutive errors to not spam the logs
+			if !metricsErrorLogged {
+				slog.Warn("can not write metrics data", "err", err)
+				metricsErrorLogged = true
+			}
+		} else {
+			metricsErrorLogged = false
+		}
+	}
 
+	tick()
 	for {
 		select {
 		case <-t.C:
-			ssh.Check()
-			if metricsWriter != nil {
-				if err := metricsWriter.Dump(); err != nil && !silenceMetricsWriterWarnLogs {
-					silenceMetricsWriterWarnLogs = true
-					slog.Warn("can not write metrics data", "err", err)
-				} else {
-					silenceMetricsWriterWarnLogs = false
-				}
-			}
+			tick()
 		case <-ctx.Done():
-			t.Stop()
-			slog.Info("Bye")
+			slog.Info("Received signal, bye")
 			return
 		}
 	}
