@@ -58,7 +58,7 @@ func main() {
 	config.printConfig()
 
 	var statusSource TunnelStatusSource = &WgStatus{interfaceName: config.WireguardInterface}
-	var serviceProvider ServiceReloader = &Systemd{}
+	var serviceProvider ServiceReloader = &Systemd{unitName: config.SshServiceName}
 
 	slog.Info("Checking if ssh service unit exists", "name", config.SshServiceName)
 	if err := serviceProvider.UnitExists(); err != nil {
