@@ -7,6 +7,7 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
@@ -58,6 +59,15 @@ func main() {
 	}
 	config.printConfig()
 
+	if _, err := exec.LookPath("wg"); err != nil {
+		log.Fatal("could not find 'wg' binary, is wireguard-tools installed? ", err)
+	}
+
+	sshdBinary, err := findSshd()
+	if err != nil {
+		log.Fatal("could not find sshd binary, needed to validate config changes: ", err)
+	}
+
 	var statusSource TunnelStatusSource = &WgStatus{interfaceName: config.WireguardInterface}
 	var serviceProvider ServiceReloader = &Systemd{unitName: config.SshServiceName}
 
@@ -66,7 +76,13 @@ func main() {
 		log.Fatal("unit for ssh does not exist: ", err)
 	}
 
-	sshConfigWrapper := &SshConfigWrapper{sshConfigFile: config.SshdConfigFile}
+	validator := NewSshdValidator(sshdBinary)
+	slog.Info("Validating current sshd config", "sshd", sshdBinary, "file", config.SshdConfigFile)
+	if err := validator(config.SshdConfigFile); err != nil {
+		log.Fatal("current sshd config is invalid, refusing to manage it: ", err)
+	}
+
+	sshConfigWrapper := &SshConfigWrapper{sshConfigFile: config.SshdConfigFile, validate: validator}
 	ssh, err := NewSshAegis(sshConfigWrapper, statusSource, serviceProvider, config)
 	if err != nil {
 		log.Fatal("could not build app: ", err)
