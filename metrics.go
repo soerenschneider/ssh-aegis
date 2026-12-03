@@ -28,6 +28,12 @@ ssh_aegis_config_read_errors {{ .ConfigReadErrors }}
 # HELP ssh_aegis_config_write_errors Number of errors encountered while writing the config.
 # TYPE ssh_aegis_config_write_errors counter
 ssh_aegis_config_write_errors {{ .ConfigWriteErrors }}
+# HELP ssh_aegis_config_validation_errors Number of generated sshd configs rejected by sshd -t.
+# TYPE ssh_aegis_config_validation_errors counter
+ssh_aegis_config_validation_errors {{ .ConfigValidationErrors }}
+# HELP ssh_aegis_rollbacks Number of times the sshd config was rolled back after a failed restart.
+# TYPE ssh_aegis_rollbacks counter
+ssh_aegis_rollbacks {{ .Rollbacks }}
 `
 
 var metrics = Metrics{
@@ -40,13 +46,15 @@ var metrics = Metrics{
 }
 
 type Metrics struct {
-	Version           map[string]string
-	Now               int64
-	Status            TunnelStatus
-	LastStatusChange  int64
-	RestartSshErrors  int
-	ConfigReadErrors  int
-	ConfigWriteErrors int
+	Version                map[string]string
+	Now                    int64
+	Status                 TunnelStatus
+	LastStatusChange       int64
+	RestartSshErrors       int
+	ConfigReadErrors       int
+	ConfigWriteErrors      int
+	ConfigValidationErrors int
+	Rollbacks              int
 }
 
 type MetricsWriter struct {
