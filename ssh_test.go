@@ -109,6 +109,35 @@ func Test_getConfiguredListenAddresses(t *testing.T) {
 	}
 }
 
+func Test_parseListenAddress(t *testing.T) {
+	tests := []struct {
+		line     string
+		wantAddr string
+		wantOk   bool
+	}{
+		{line: "ListenAddress 1.2.3.4", wantAddr: "1.2.3.4", wantOk: true},
+		{line: "listenaddress 1.2.3.4", wantAddr: "1.2.3.4", wantOk: true},
+		{line: "  ListenAddress\t1.2.3.4  ", wantAddr: "1.2.3.4", wantOk: true},
+		{line: "ListenAddress=1.2.3.4", wantAddr: "1.2.3.4", wantOk: true},
+		{line: "ListenAddress = ::", wantAddr: "::", wantOk: true},
+		{line: "ListenAddress 1.2.3.4 rdomain foo", wantAddr: "1.2.3.4", wantOk: true},
+		{line: "ListenAddress ", wantAddr: "", wantOk: false},
+		{line: "#ListenAddress 1.2.3.4", wantOk: false},
+		{line: "# ListenAddress 1.2.3.4", wantOk: false},
+		{line: "ListenAddressFoo 1.2.3.4", wantOk: false},
+		{line: "Port 22", wantOk: false},
+		{line: "", wantOk: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.line, func(t *testing.T) {
+			addr, ok := parseListenAddress(tt.line)
+			if ok != tt.wantOk || addr != tt.wantAddr {
+				t.Errorf("parseListenAddress(%q) = (%q, %v), want (%q, %v)", tt.line, addr, ok, tt.wantAddr, tt.wantOk)
+			}
+		})
+	}
+}
+
 type dummyConfigWrapper struct {
 	config []string
 }

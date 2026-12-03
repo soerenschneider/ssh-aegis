@@ -12,6 +12,7 @@ import (
 
 const (
 	listenAddressConfiguration = "ListenAddress "
+	listenAddressKeyword       = "ListenAddress"
 )
 
 type ConfigWrapper interface {
@@ -156,11 +157,33 @@ func (s *SshAegis) setConfiguredListenAddresses(wanted []string) error {
 	return nil
 }
 
+// parseListenAddress checks whether the line is a ListenAddress directive and returns its address. Like
+// sshd, the keyword is matched case-insensitively, may be indented and may be separated by whitespace or '='.
+func parseListenAddress(line string) (string, bool) {
+	trimmed := strings.TrimSpace(line)
+	if len(trimmed) <= len(listenAddressKeyword) || !strings.EqualFold(trimmed[:len(listenAddressKeyword)], listenAddressKeyword) {
+		return "", false
+	}
+
+	rest := trimmed[len(listenAddressKeyword):]
+	if !strings.ContainsRune(" \t=", rune(rest[0])) {
+		return "", false
+	}
+
+	rest = strings.TrimLeft(rest, " \t")
+	rest = strings.TrimPrefix(rest, "=")
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return "", true
+	}
+	return fields[0], true
+}
+
 func getConfiguredListenAddresses(data []string) []string {
 	var addresses []string
 	for _, line := range data {
-		if strings.HasPrefix(line, listenAddressConfiguration) {
-			addresses = append(addresses, strings.ReplaceAll(line, listenAddressConfiguration, ""))
+		if addr, ok := parseListenAddress(line); ok {
+			addresses = append(addresses, addr)
 		}
 	}
 
@@ -170,7 +193,7 @@ func getConfiguredListenAddresses(data []string) []string {
 func getListenAddressIndices(lines []string) []int {
 	var indices []int
 	for i, line := range lines {
-		if strings.HasPrefix(line, listenAddressConfiguration) {
+		if _, ok := parseListenAddress(line); ok {
 			indices = append(indices, i)
 		}
 	}
