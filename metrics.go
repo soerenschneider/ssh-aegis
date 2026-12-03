@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"log"
 	"os"
 	"text/template"
 	"time"
@@ -67,18 +66,28 @@ func NewMetricsWriter(metricsFile string) (*MetricsWriter, error) {
 	}, nil
 }
 
-func (m *MetricsWriter) Dump() error {
+func (m *MetricsWriter) Dump() (err error) {
 	metrics.Now = time.Now().Unix()
 
 	tmpFile := fmt.Sprintf("%s.tmp", m.metricsFile)
-	file, err := os.Create(tmpFile)
+	//nolint G304
+	file, err := os.OpenFile(tmpFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
-		log.Fatalf("Error creating file: %v", err)
+		return fmt.Errorf("could not create file: %w", err)
 	}
-	defer file.Close()
+	defer func() {
+		if err != nil {
+			_ = file.Close()
+			_ = os.Remove(tmpFile)
+		}
+	}()
 
-	if err := m.tmpl.Execute(file, metrics); err != nil {
+	if err = m.tmpl.Execute(file, metrics); err != nil {
 		return fmt.Errorf("could not execute template: %w", err)
+	}
+
+	if err = file.Close(); err != nil {
+		return fmt.Errorf("could not close file: %w", err)
 	}
 
 	return os.Rename(tmpFile, m.metricsFile)
